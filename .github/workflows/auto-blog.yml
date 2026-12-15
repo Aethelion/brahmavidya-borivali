@@ -1,14 +1,18 @@
 name: Autonomous SEO Blog Publisher
+
 on:
   schedule:
     - cron: '0 13 * * *'
   workflow_dispatch:
+
 permissions:
   contents: write
+
 env:
   SITE_URL: 'https://brahmavidya-borivali.ashar17.workers.dev'
   BRAND_NAME: 'Brahmavidya Prakash Yoga – Borivali West'
   CTA_URL: 'https://brahmavidya-borivali.ashar17.workers.dev/#register'
+
 jobs:
   auto-blog:
     runs-on: ubuntu-latest
@@ -17,90 +21,124 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Install Upgraded Blog Engine
         run: |
-          mkdir -p data scripts/seo-engine
-          [ -s data/topic-queue.json ] || cat << 'EOF' > data/topic-queue.json
-          [
-            {"keyword":"Brahmavidya classes in Borivali West Mumbai","slug":"brahmavidya-classes-borivali-west-mumbai","angle":"22-week Basic Course at Bima Nagar Education School, LIC Colony starting Jan 16, 2027","anchorText":"Brahmavidya Basic Course in Borivali West","status":"queued"},
-            {"keyword":"8 scientific breathing exercises in Brahmavidya","slug":"8-scientific-breathing-exercises-brahmavidya","angle":"How rhythmic pranayama improves stamina, lung health, and calm","anchorText":"8 scientific breathing exercises","status":"queued"},
-            {"keyword":"Meditation classes near LIC Colony Borivali West","slug":"meditation-classes-lic-colony-borivali-west","angle":"Weekly Saturday classes with Sheila Naravane for stress relief and sleep","anchorText":"Saturday meditation classes in Borivali West","status":"queued"}
-          ]
-          EOF
-          [ -s data/internal-links.json ] || cat << 'EOF' > data/internal-links.json
-          [{"anchor":"Brahmavidya Prakash Yoga Borivali West","url":"/"},{"anchor":"Reserve Seat for Jan 16, 2027 Batch","url":"/#register"},{"anchor":"Wellness Blog","url":"/blog/"}]
-          EOF
-          cat << 'EOF' > scripts/seo-engine/indexer.mjs
-          import fs from 'node:fs';
-          const links = fs.existsSync('data/internal-links.json') ? JSON.parse(fs.readFileSync('data/internal-links.json','utf8')) : [];
-          const posts = fs.existsSync('blog/posts.json') ? JSON.parse(fs.readFileSync('blog/posts.json','utf8')) : [];
-          for (const p of posts) if (p?.slug && p?.title && !links.some(l => l.url === `/blog/${p.slug}/`)) links.push({ anchor: p.title, url: `/blog/${p.slug}/` });
-          fs.writeFileSync('data/internal-links.json', JSON.stringify(links, null, 2));
-          EOF
-          cat << 'EOF' > scripts/seo-engine/research.mjs
-          import fs from 'node:fs';
-          const q = JSON.parse(fs.readFileSync('data/topic-queue.json','utf8'));
-          if (q.filter(t => t.status === 'queued').length >= 3) process.exit(0);
-          const res = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: 'gpt-4o-mini', response_format: { type: 'json_object' }, messages: [{ role: 'user', content: 'Generate 5 local SEO blog topics for Brahmavidya Prakash Yoga in Borivali West, Mumbai (Teacher Sheila Naravane, Jan 16 2027 batch). Return JSON {"topics":[{"keyword":"...","slug":"...","angle":"...","anchorText":"..."}]}' }] })
-          });
-          const data = await res.json();
-          const items = JSON.parse(data.choices[0].message.content || '{}').topics || [];
-          for (const it of items) {
-            const kw = String(it?.keyword || it?.topic || it?.title || '').trim();
-            if (kw && !q.some(x => x.keyword.toLowerCase() === kw.toLowerCase())) {
-              q.push({ keyword: kw, slug: kw.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''), angle: String(it?.angle || kw), anchorText: String(it?.anchorText || kw), status: 'queued' });
+          node -e '
+          const fs = require("fs");
+          fs.mkdirSync("data", { recursive: true });
+          fs.mkdirSync("scripts/seo-engine", { recursive: true });
+
+          if (!fs.existsSync("data/topic-queue.json") || fs.statSync("data/topic-queue.json").size < 10) {
+            fs.writeFileSync("data/topic-queue.json", JSON.stringify([
+              { keyword: "Brahmavidya classes in Borivali West Mumbai", slug: "brahmavidya-classes-borivali-west-mumbai", angle: "22-week Basic Course at Bima Nagar Education School, LIC Colony starting Jan 16, 2027", anchorText: "Brahmavidya Basic Course in Borivali West", status: "queued" },
+              { keyword: "8 scientific breathing exercises in Brahmavidya", slug: "8-scientific-breathing-exercises-brahmavidya", angle: "How rhythmic pranayama improves stamina, lung health, and calm", anchorText: "8 scientific breathing exercises", status: "queued" },
+              { keyword: "Meditation classes near LIC Colony Borivali West", slug: "meditation-classes-lic-colony-borivali-west", angle: "Weekly Saturday classes with Sheila Naravane for stress relief and sleep", anchorText: "Saturday meditation classes in Borivali West", status: "queued" }
+            ], null, 2));
+          }
+
+          if (!fs.existsSync("data/internal-links.json") || fs.statSync("data/internal-links.json").size < 10) {
+            fs.writeFileSync("data/internal-links.json", JSON.stringify([
+              { anchor: "Brahmavidya Prakash Yoga Borivali West", url: "/" },
+              { anchor: "Reserve Seat for Jan 16, 2027 Batch", url: "/#register" },
+              { anchor: "Wellness Blog", url: "/blog/" }
+            ], null, 2));
+          }
+          '
+
+      - name: Generate & Publish SEO Article + Featured JPEG + RSS
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          node --input-type=module -e '
+          import fs from "node:fs";
+
+          const SITE = process.env.SITE_URL.replace(/\/$/, "");
+          const API_KEY = process.env.OPENAI_API_KEY;
+          if (!API_KEY) throw new Error("OPENAI_API_KEY secret is missing!");
+
+          // 1. Index existing posts into internal-links.json
+          const links = JSON.parse(fs.readFileSync("data/internal-links.json", "utf8"));
+          const oldPosts = fs.existsSync("blog/posts.json") ? JSON.parse(fs.readFileSync("blog/posts.json", "utf8")) : [];
+          for (const p of oldPosts) {
+            if (p?.slug && p?.title && !links.some(l => l.url === `/blog/${p.slug}/`)) {
+              links.push({ anchor: p.title, url: `/blog/${p.slug}/` });
             }
           }
-          fs.writeFileSync('data/topic-queue.json', JSON.stringify(q, null, 2));
-          EOF
-          cat << 'EOF' > scripts/seo-engine/run-pipeline.mjs
-          import fs from 'node:fs';
-          const SITE = process.env.SITE_URL.replace(/\/$/,'');
-          const q = JSON.parse(fs.readFileSync('data/topic-queue.json','utf8'));
-          const idx = q.findIndex(t => t.status === 'queued');
-          if (idx === -1) process.exit(0);
+          fs.writeFileSync("data/internal-links.json", JSON.stringify(links, null, 2));
+
+          // 2. Refill topic-queue.json if fewer than 3 queued
+          const q = JSON.parse(fs.readFileSync("data/topic-queue.json", "utf8"));
+          if (q.filter(t => t.status === "queued").length < 3) {
+            const rRes = await fetch("https://api.openai.com/v1/chat/completions", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: "gpt-4o-mini",
+                response_format: { type: "json_object" },
+                messages: [{ role: "user", content: "Generate 5 local SEO blog topics for Brahmavidya Prakash Yoga in Borivali West, Mumbai (Teacher Sheila Naravane, Jan 16 2027 batch). Return JSON {\"topics\":[{\"keyword\":\"...\",\"slug\":\"...\",\"angle\":\"...\",\"anchorText\":\"...\"}]}" }]
+              })
+            });
+            const rData = await rRes.json();
+            const items = JSON.parse(rData.choices?.[0]?.message?.content || "{}").topics || [];
+            for (const it of items) {
+              const kw = String(it?.keyword || it?.topic || it?.title || "").trim();
+              if (kw && !q.some(x => x.keyword.toLowerCase() === kw.toLowerCase())) {
+                q.push({ keyword: kw, slug: kw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), angle: String(it?.angle || kw), anchorText: String(it?.anchorText || kw), status: "queued" });
+              }
+            }
+          }
+
+          // 3. Pick next queued topic and generate article
+          const idx = q.findIndex(t => t.status === "queued");
+          if (idx === -1) { console.log("No queued topics."); process.exit(0); }
           const t = q[idx];
-          const links = JSON.parse(fs.readFileSync('data/internal-links.json','utf8')).slice(0,6).map(l=>`<a href="${l.url}">${l.anchor}</a>`).join(', ');
-          const artRes = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: 'gpt-4o', response_format: { type: 'json_object' }, messages: [{ role: 'user', content: `Write an 850-word warm SEO wellness article for Brahmavidya Prakash Yoga Borivali West. Keyword: ${t.keyword}. Angle: ${t.angle}. Mention 22-week Basic Course starting Saturday Jan 16, 2027 (5:00-6:30 PM) at Bima Nagar Education School, LIC Colony, Opp. Shanti Ashram Bus Depot, Borivali West with Certified Teacher Sheila Naravane (+91 98200 16627). Include 2 of these HTML links: ${links}. Return JSON: {"title":"...","metaDescription":"...","excerpt":"...","contentHtml":"..."}` }] })
+          const linkHints = links.slice(0, 6).map(l => `<a href="${l.url}">${l.anchor}</a>`).join(", ");
+
+          const artRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "gpt-4o",
+              response_format: { type: "json_object" },
+              messages: [{ role: "user", content: `Write an 850-word warm, authoritative SEO wellness article for Brahmavidya Prakash Yoga Borivali West. Target keyword: ${t.keyword}. Angle: ${t.angle}. Naturally mention the 22-week Basic Course starting Saturday, Jan 16, 2027 (5:00-6:30 PM) at Bima Nagar Education School, LIC Colony, Opp. Shanti Ashram Bus Depot, Borivali West with Certified Teacher Sheila Naravane (+91 98200 16627). Embed 2 of these HTML links: ${linkHints}. Return JSON: {"title":"...","metaDescription":"...","excerpt":"...","contentHtml":"..."}` }]
+            })
           });
+          if (!artRes.ok) throw new Error(await artRes.text());
           const art = JSON.parse((await artRes.json()).choices[0].message.content);
-          fs.mkdirSync('images/blog', { recursive: true });
-          let image = '';
+
+          // 4. Generate JPEG cover image (Instagram-ready)
+          fs.mkdirSync("images/blog", { recursive: true });
+          let image = "";
           try {
-            const imgRes = await fetch('https://api.openai.com/v1/images/generations', {
-              method: 'POST',
-              headers: { 'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: 'gpt-image-1', prompt: `Serene warm morning meditation studio in Mumbai, soft saffron and sage tones, peaceful breathing yoga atmosphere, no text: ${art.title}`, size: '1024x1024', output_format: 'jpeg' })
+            const imgRes = await fetch("https://api.openai.com/v1/images/generations", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ model: "gpt-image-1", prompt: `Serene warm morning meditation studio in Mumbai, soft saffron and sage tones, peaceful breathing yoga atmosphere, no text: ${art.title}`, size: "1024x1024", output_format: "jpeg" })
             });
             const b64 = (await imgRes.json())?.data?.[0]?.b64_json;
-            if (b64) { fs.writeFileSync(`images/blog/${t.slug}.jpg`, Buffer.from(b64,'base64')); image = `/images/blog/${t.slug}.jpg`; }
-          } catch {}
+            if (b64) { fs.writeFileSync(`images/blog/${t.slug}.jpg`, Buffer.from(b64, "base64")); image = `/images/blog/${t.slug}.jpg`; }
+          } catch (e) { console.log("Image skipped:", e.message); }
+
+          // 5. Write article HTML, blog index, sitemap.xml, and RSS feed.xml
           const post = { slug: t.slug, title: art.title, metaDescription: art.metaDescription, excerpt: art.excerpt, contentHtml: art.contentHtml, image, publishedAt: new Date().toISOString() };
           fs.mkdirSync(`blog/${t.slug}`, { recursive: true });
-          fs.writeFileSync(`blog/${t.slug}/index.html`, `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${post.title}</title><meta name="description" content="${post.metaDescription}"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Plus+Jakarta+Sans:wght@400;600&display=swap" rel="stylesheet"></head><body style="font-family:'Plus Jakarta Sans',sans-serif;background:#FAF7F2;color:#1C2621;max-width:740px;margin:0 auto;padding:24px;line-height:1.75;"><p><a href="/" style="color:#2D5A43;font-weight:700;text-decoration:none;">← Home</a> • <a href="/blog/" style="color:#C86D2D;font-weight:700;text-decoration:none;">All Articles</a></p><h1 style="font-family:'Cormorant Garamond',serif;font-size:2.3rem;">${post.title}</h1>${image?`<img src="${image}" style="width:100%;max-height:400px;object-fit:cover;border-radius:16px;margin:16px 0;">`:''}${post.contentHtml}<div style="background:#fff;border:2px solid #C86D2D;border-radius:16px;padding:22px;margin-top:32px;text-align:center;"><h3 style="font-family:'Cormorant Garamond',serif;font-size:1.5rem;">Join the Borivali West Batch (Starts Jan 16, 2027)</h3><p>Saturdays 5:00–6:30 PM • Bima Nagar Education School, LIC Colony, Borivali West</p><a href="${process.env.CTA_URL}" style="display:inline-block;background:#C86D2D;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700;margin-top:10px;">Book Seat via WhatsApp</a></div></body></html>`);
-          const posts = fs.existsSync('blog/posts.json') ? JSON.parse(fs.readFileSync('blog/posts.json','utf8')).filter(p=>p.slug!==post.slug) : [];
+          fs.writeFileSync(`blog/${t.slug}/index.html`, `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${post.title}</title><meta name="description" content="${post.metaDescription}"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Plus+Jakarta+Sans:wght@400;600&display=swap" rel="stylesheet"></head><body style="font-family:\x27Plus Jakarta Sans\x27,sans-serif;background:#FAF7F2;color:#1C2621;max-width:740px;margin:0 auto;padding:24px;line-height:1.75;"><p><a href="/" style="color:#2D5A43;font-weight:700;text-decoration:none;">← Home</a> • <a href="/blog/" style="color:#C86D2D;font-weight:700;text-decoration:none;">All Articles</a></p><h1 style="font-family:\x27Cormorant Garamond\x27,serif;font-size:2.3rem;">${post.title}</h1>${image?`<img src="${image}" style="width:100%;max-height:400px;object-fit:cover;border-radius:16px;margin:16px 0;">`:""}${post.contentHtml}<div style="background:#fff;border:2px solid #C86D2D;border-radius:16px;padding:22px;margin-top:32px;text-align:center;"><h3 style="font-family:\x27Cormorant Garamond\x27,serif;font-size:1.5rem;">Join the Borivali West Batch (Starts Jan 16, 2027)</h3><p>Saturdays 5:00–6:30 PM • Bima Nagar Education School, LIC Colony, Borivali West</p><a href="${process.env.CTA_URL}" style="display:inline-block;background:#C86D2D;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700;margin-top:10px;">Book Seat via WhatsApp</a></div></body></html>`);
+
+          const posts = oldPosts.filter(p => p.slug !== post.slug);
           posts.unshift(post);
-          fs.writeFileSync('blog/posts.json', JSON.stringify(posts, null, 2));
-          fs.writeFileSync('blog/index.html', `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wellness Blog | Brahmavidya Borivali</title></head><body style="font-family:sans-serif;background:#FAF7F2;color:#1C2621;max-width:780px;margin:0 auto;padding:24px;"><p><a href="/" style="color:#2D5A43;font-weight:700;">← Course Home</a></p><h1>Brahmavidya Wellness &amp; Pranayama Blog</h1>${posts.map(p=>`<div style="background:#fff;border:1px solid #E6DDD0;border-radius:14px;padding:18px;margin:16px 0;">${p.image?`<img src="${p.image}" style="width:100%;height:200px;object-fit:cover;border-radius:10px;">`:''}<h2><a href="/blog/${p.slug}/" style="color:#1C2621;text-decoration:none;">${p.title}</a></h2><p>${p.excerpt}</p><a href="/blog/${p.slug}/" style="color:#C86D2D;font-weight:700;">Read Article →</a></div>`).join('')}</body></html>`);
-          fs.writeFileSync('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${SITE}/</loc></url><url><loc>${SITE}/blog/</loc></url>${posts.map(p=>`<url><loc>${SITE}/blog/${p.slug}/</loc></url>`).join('')}</urlset>`);
-          fs.writeFileSync('feed.xml', `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Brahmavidya Borivali Blog</title><link>${SITE}/blog/</link><description>Wellness &amp; Pranayama Guides</description>${posts.slice(0,20).map(p=>`<item><title><![CDATA[${p.title}]]></title><link>${SITE}/blog/${p.slug}/</link><guid>${SITE}/blog/${p.slug}/</guid><pubDate>${new Date(p.publishedAt).toUTCString()}</pubDate><description><![CDATA[${p.excerpt}]]></description>${p.image?`<enclosure url="${SITE}${p.image}" type="image/jpeg" />`:''}</item>`).join('')}</channel></rss>`);
-          q[idx].status = 'published';
-          fs.writeFileSync('data/topic-queue.json', JSON.stringify(q, null, 2));
-          EOF
-      - run: node scripts/seo-engine/indexer.mjs
-      - env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: node scripts/seo-engine/research.mjs
-      - env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: node scripts/seo-engine/run-pipeline.mjs
-      - run: |
+          fs.writeFileSync("blog/posts.json", JSON.stringify(posts, null, 2));
+          fs.writeFileSync("blog/index.html", `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wellness Blog | Brahmavidya Borivali</title></head><body style="font-family:sans-serif;background:#FAF7F2;color:#1C2621;max-width:780px;margin:0 auto;padding:24px;"><p><a href="/" style="color:#2D5A43;font-weight:700;">← Course Home</a></p><h1>Brahmavidya Wellness &amp; Pranayama Blog</h1>${posts.map(p=>`<div style="background:#fff;border:1px solid #E6DDD0;border-radius:14px;padding:18px;margin:16px 0;">${p.image?`<img src="${p.image}" style="width:100%;height:200px;object-fit:cover;border-radius:10px;">`:""}<h2><a href="/blog/${p.slug}/" style="color:#1C2621;text-decoration:none;">${p.title}</a></h2><p>${p.excerpt}</p><a href="/blog/${p.slug}/" style="color:#C86D2D;font-weight:700;">Read Article →</a></div>`).join("")}</body></html>`);
+          fs.writeFileSync("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${SITE}/</loc></url><url><loc>${SITE}/blog/</loc></url>${posts.map(p=>`<url><loc>${SITE}/blog/${p.slug}/</loc></url>`).join("")}</urlset>`);
+          fs.writeFileSync("feed.xml", `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Brahmavidya Borivali Blog</title><link>${SITE}/blog/</link><description>Wellness &amp; Pranayama Guides</description>${posts.slice(0,20).map(p=>`<item><title><![CDATA[${p.title}]]></title><link>${SITE}/blog/${p.slug}/</link><guid>${SITE}/blog/${p.slug}/</guid><pubDate>${new Date(p.publishedAt).toUTCString()}</pubDate><description><![CDATA[${p.excerpt}]]></description>${p.image?`<enclosure url="${SITE}${p.image}" type="image/jpeg" />`:""}</item>`).join("")}</channel></rss>`);
+
+          q[idx].status = "published";
+          fs.writeFileSync("data/topic-queue.json", JSON.stringify(q, null, 2));
+          console.log("SUCCESS: Published", post.slug);
+          '
+
+      - name: Commit & Push to Main
+        run: |
           git config user.name "seo-publisher-bot"
           git config user.email "seo-bot@brahmavidya-borivali.ashar17.workers.dev"
           git add -A
