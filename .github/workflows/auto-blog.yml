@@ -9,9 +9,9 @@ permissions:
   contents: write
 
 env:
-  SITE_URL: 'https://brahmavidya-borivali.ashar17.workers.dev'
+  SITE_URL: 'https://borivali-yoga-wellness.pages.dev'
   BRAND_NAME: 'Brahmavidya Prakash Yoga – Borivali West'
-  CTA_URL: 'https://brahmavidya-borivali.ashar17.workers.dev/#register'
+  CTA_URL: 'https://borivali-yoga-wellness.pages.dev/#register'
 
 jobs:
   auto-blog:
